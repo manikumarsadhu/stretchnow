@@ -1,8 +1,9 @@
 <script>
   import Button from '../components/Button.svelte';
   import Card from '../components/Card.svelte';
-  import { loginWithOAuth, loginWithEmail, registerWithEmail, loginAnonymous } from '../lib/appwrite.js';
+  import { loginWithOAuth, loginWithEmail, registerWithEmail } from '../lib/appwrite.js';
   import { navigateTo, checkAndSyncAuth, updateProfile } from '../stores/app.js';
+  import { verifyAdminCredentials } from '../services/aiUsage.js';
 
   let mode = 'social'; // 'social' | 'email' | 'register'
   let email = '';
@@ -28,6 +29,11 @@
 
     try {
       if (mode === 'email') {
+        if (verifyAdminCredentials(email, password)) {
+          isLoading = false;
+          navigateTo('admin');
+          return;
+        }
         await loginWithEmail(email, password);
       } else if (mode === 'register') {
         const user = await registerWithEmail(email, password, name || 'Desk Worker');
@@ -42,23 +48,14 @@
       errorMsg = error?.message || 'Authentication error. Please check credentials.';
     }
   }
-
-  async function handleGuest() {
-    errorMsg = '';
-    isLoading = true;
-    try {
-      await loginAnonymous();
-      await checkAndSyncAuth();
-      isLoading = false;
-      navigateTo('home');
-    } catch {
-      isLoading = false;
-      navigateTo('home');
-    }
-  }
 </script>
 
 <div class="login-screen animate-fade-in">
+  <button type="button" class="back-home-btn" on:click={() => navigateTo('welcome')}>
+    <span class="material-symbols-outlined">arrow_back</span>
+    <span>Back to Home</span>
+  </button>
+
   <div class="header">
     <div class="logo-box">
       <img src="/icon-192.png" alt="StretchNow App Logo" class="logo-img" />
@@ -98,14 +95,6 @@
           <Button variant="outline" size="md" fullWidth icon="mail" onclick={() => mode = 'email'}>
             Sign in with Email
           </Button>
-
-          <button class="guest-btn" on:click={handleGuest}>
-            Continue as Guest
-          </button>
-
-          <button type="button" class="guest-btn" style="color: #6366f1; font-weight: 700; border-top: 1px dashed rgba(99, 102, 241, 0.2); margin-top: 8px; padding-top: 12px;" on:click={() => navigateTo('admin')}>
-            🛡️ Admin Console Login
-          </button>
         </div>
       {:else}
         <!-- Email & Password Form -->
@@ -160,6 +149,30 @@
     background: var(--bg-gradient, transparent);
     width: 100%;
     min-width: 0;
+  }
+
+  .back-home-btn {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: none;
+    border: none;
+    padding: 6px 2px;
+    margin-bottom: 12px;
+    color: var(--text-muted);
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color 0.2s;
+  }
+
+  .back-home-btn:hover {
+    color: var(--primary);
+  }
+
+  .back-home-btn .material-symbols-outlined {
+    font-size: 18px;
   }
 
   @media (min-width: 768px) {

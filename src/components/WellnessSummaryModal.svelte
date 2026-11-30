@@ -1,12 +1,11 @@
 <script>
-  import Modal from './Modal.svelte';
+  import Card from './Card.svelte';
   import Button from './Button.svelte';
   import { appStore, addReflection } from '../stores/app.js';
   import { calculateWellnessScore } from '../utils/wellnessScore.js';
   import { compileDailySummary } from '../utils/summaryGenerator.js';
   import { getAICoachAdvice } from '../services/aiCoach.js';
 
-  export let isOpen = false;
   export let onclose = () => {};
 
   $: progress = $appStore.progress || {};
@@ -107,8 +106,20 @@
   }
 </script>
 
-<Modal {isOpen} title="Daily Wellness Summary 🏆" onclose={onclose}>
-  <div class="summary-wrapper">
+<div class="summary-page animate-fade-in">
+  <div class="summary-top-bar">
+    <button type="button" class="back-dashboard-btn" on:click={onclose}>
+      <span class="material-symbols-outlined">arrow_back</span>
+      <span>Back to Dashboard</span>
+    </button>
+  </div>
+
+  <div class="summary-page-header">
+    <h1 class="summary-page-title">Daily Wellness Summary 🏆</h1>
+  </div>
+
+  <Card padding="lg">
+    <div class="summary-wrapper">
     <p class="summary-intro">Great work today, <strong>{user.name || 'Friend'}</strong>! Here is your daily posture & wellness report.</p>
 
     <!-- Metrics Cards -->
@@ -186,19 +197,70 @@
         rows="3"
       ></textarea>
     </div>
-  </div>
 
-  <div slot="footer" class="summary-footer">
-    <Button variant="outline" size="md" icon="snooze" onclick={handleSnoozeSummary}>
-      Remind Me Later
-    </Button>
-    <Button variant="primary" size="md" icon="check_circle" onclick={handleSaveReflection}>
-      Save Reflection & Finish
-    </Button>
+    <div class="summary-footer">
+      <Button variant="outline" size="md" icon="snooze" onclick={handleSnoozeSummary}>
+        Remind Me Later
+      </Button>
+      <Button variant="primary" size="md" icon="check_circle" onclick={handleSaveReflection}>
+        Save Reflection &amp; Finish
+      </Button>
+    </div>
   </div>
-</Modal>
+  </Card>
+</div>
 
 <style>
+  .summary-page {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    max-width: 720px;
+    width: 100%;
+    margin: 0 auto;
+    grid-column: 1 / -1;
+  }
+
+  .summary-top-bar {
+    display: flex;
+    align-items: center;
+  }
+
+  .back-dashboard-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    padding: 8px 14px !important;
+    border-radius: 999px !important;
+    border: 1px solid var(--border-card) !important;
+    background: var(--surface-1) !important;
+    color: var(--text-heading) !important;
+    font-size: 0.88rem !important;
+    font-weight: 700 !important;
+    cursor: pointer !important;
+    margin: 0 !important;
+    width: auto !important;
+    box-shadow: var(--shadow-sm) !important;
+    transition: border-color 0.2s, color 0.2s, background-color 0.2s !important;
+  }
+
+  .back-dashboard-btn:hover {
+    border-color: var(--primary) !important;
+    color: var(--primary) !important;
+    background: var(--primary-light) !important;
+  }
+
+  .back-dashboard-btn .material-symbols-outlined {
+    font-size: 18px;
+  }
+
+  .summary-page-title {
+    margin: 0;
+    font-size: 1.5rem;
+    font-weight: 800;
+    color: var(--text-heading);
+  }
+
   .summary-wrapper {
     display: flex;
     flex-direction: column;

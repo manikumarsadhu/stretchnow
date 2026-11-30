@@ -34,13 +34,34 @@
   };
 
   let videoElement = null;
+  let isVideoPlaying = true;
+  let isVideoMuted = true;
 
   $: videoSrc = videoUrl || getExerciseVideoUrl(id);
   $: posterSrc = POSTER_MAP[id] || (id ? `/images/stretches/${id}.png` : '');
   $: motionLabel = MOTION_LABELS[id] || '✨ Follow Stretch Motion';
 
   $: if (videoElement && videoSrc) {
+    videoElement.muted = isVideoMuted;
     videoElement.play().catch(() => {});
+  }
+
+  function toggleVideoPlay() {
+    if (!videoElement) return;
+    if (videoElement.paused) {
+      videoElement.play().catch(() => {});
+      isVideoPlaying = true;
+    } else {
+      videoElement.pause();
+      isVideoPlaying = false;
+    }
+  }
+
+  function toggleVideoAudio() {
+    isVideoMuted = !isVideoMuted;
+    if (videoElement) {
+      videoElement.muted = isVideoMuted;
+    }
   }
 </script>
 
@@ -52,13 +73,40 @@
         src={videoSrc}
         autoplay
         loop
-        muted
+        muted={isVideoMuted}
         playsinline
         poster={posterSrc || undefined}
         class="stretch-video stretch-{id}"
+        on:play={() => isVideoPlaying = true}
+        on:pause={() => isVideoPlaying = false}
+        on:click={toggleVideoPlay}
       >
         <track kind="captions" />
       </video>
+
+      <div class="video-controls-bar">
+        <button
+          type="button"
+          class="video-ctrl-btn"
+          on:click|stopPropagation={toggleVideoPlay}
+          aria-label={isVideoPlaying ? 'Pause video' : 'Play video'}
+          title={isVideoPlaying ? 'Pause video' : 'Play video'}
+        >
+          <span class="material-symbols-outlined">{isVideoPlaying ? 'pause' : 'play_arrow'}</span>
+          <span>{isVideoPlaying ? 'Pause' : 'Play'}</span>
+        </button>
+
+        <button
+          type="button"
+          class="video-ctrl-btn"
+          on:click|stopPropagation={toggleVideoAudio}
+          aria-label={isVideoMuted ? 'Turn audio on' : 'Turn audio off'}
+          title={isVideoMuted ? 'Turn audio on' : 'Turn audio off'}
+        >
+          <span class="material-symbols-outlined">{isVideoMuted ? 'volume_off' : 'volume_up'}</span>
+          <span>{isVideoMuted ? 'Audio Off' : 'Audio On'}</span>
+        </button>
+      </div>
     {:else if posterSrc}
       <img
         src={posterSrc}
@@ -207,6 +255,46 @@
     align-items: center;
     justify-content: center;
     overflow: hidden;
+  }
+
+  .video-controls-bar {
+    position: absolute;
+    bottom: 12px;
+    right: 12px;
+    z-index: 12;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .video-ctrl-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 5px !important;
+    padding: 6px 12px !important;
+    border-radius: 999px !important;
+    border: 1px solid rgba(255, 255, 255, 0.25) !important;
+    background: rgba(15, 23, 42, 0.72) !important;
+    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+    color: #ffffff !important;
+    font-size: 0.78rem !important;
+    font-weight: 700 !important;
+    cursor: pointer !important;
+    margin: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
+    transition: background-color 0.2s, transform 0.2s !important;
+  }
+
+  .video-ctrl-btn:hover {
+    background: rgba(99, 102, 241, 0.9) !important;
+    transform: translateY(-1px);
+  }
+
+  .video-ctrl-btn .material-symbols-outlined {
+    font-size: 18px;
   }
 
   /* Core Poster Image Styling & Hover */

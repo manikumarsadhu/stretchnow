@@ -11,6 +11,7 @@
   import Break from './routes/Break.svelte';
   import Library from './routes/Library.svelte';
   import Statistics from './routes/Statistics.svelte';
+  import Goals from './routes/Goals.svelte';
   import Settings from './routes/Settings.svelte';
   import Admin from './routes/Admin.svelte';
   import NotFound from './routes/NotFound.svelte';
@@ -26,8 +27,20 @@
   import { getRouteMetadata } from './lib/seo.js';
 
   let isChatbotOpen = false;
+  let sidebarCollapsed = false;
 
-  onMount(() => {
+  if (typeof window !== 'undefined') {
+    sidebarCollapsed = localStorage.getItem('stretchnow_sidebar_collapsed') === 'true';
+  }
+
+  function toggleSidebar() {
+    sidebarCollapsed = !sidebarCollapsed;
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('stretchnow_sidebar_collapsed', String(sidebarCollapsed));
+    }
+  }
+
+  onMount(async () => {
     // Start background operational sync loops
     initSyncManager();
     // Ping Appwrite backend server on startup to verify setup
@@ -37,23 +50,22 @@
       });
     }
 
-    // Trigger auth sync in background so network latency never blocks UI startup
-    checkAndSyncAuth().catch((err) => {
-      console.warn('Startup auth sync error:', err);
-    });
-
     const minSplashTime = 800;
+    const [, user] = await Promise.all([
+      new Promise((resolve) => setTimeout(resolve, minSplashTime)),
+      checkAndSyncAuth().catch((err) => {
+        console.warn('Startup auth sync error:', err);
+        return null;
+      })
+    ]);
 
-    setTimeout(() => {
-      // If returning from OAuth login redirect (e.g. ?auth=success)
-      const urlParams = new URLSearchParams(window.location.search);
-      if (urlParams.get('auth') === 'success') {
-        window.history.replaceState({}, document.title, window.location.pathname);
-      }
+    // If returning from OAuth login redirect (e.g. ?auth=success)
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('auth') === 'success') {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
 
-      // Default to home page on startup
-      navigateTo('home');
-    }, minSplashTime);
+    navigateTo(user ? 'home' : 'welcome');
   });
 
   $: route = $appStore.route || 'splash';
@@ -86,7 +98,7 @@
   $: highContrastClass = settings.highContrastEnabled ? 'high-contrast' : '';
 
   // Routes where BottomNav should be visible
-  $: showBottomNav = ['home', 'break', 'library', 'statistics', 'settings'].includes(route);
+  $: showBottomNav = ['home', 'break', 'library', 'statistics', 'goals', 'settings'].includes(route);
 
   // Dynamic SEO metadata per route
   $: meta = getRouteMetadata(route);
@@ -97,9 +109,9 @@
   <meta name="description" content={meta.description} />
 </svelte:head>
 
-<div class="app-shell {computedDark ? 'dark-mode' : ''} {themeClass} {largeTextClass} {highContrastClass}">
+<div class="app-shell {computedDark ? 'dark-mode' : ''} {themeClass} {largeTextClass} {highContrastClass} {sidebarCollapsed ? 'sidebar-collapsed' : ''}">
   {#if showBottomNav}
-    <SidebarNav />
+    <SidebarNav collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
   {/if}
 
   <div class="app-content-wrapper {route === 'admin' ? 'full-width-wrapper' : ''}">
@@ -124,6 +136,8 @@
         <Library />
       {:else if route === 'statistics'}
         <Statistics />
+      {:else if route === 'goals'}
+        <Goals />
       {:else if route === 'settings'}
         <Settings />
       {:else if route === 'admin'}
@@ -248,15 +262,21 @@
   /* Desktop App Shell (>= 1024px) */
   @media (min-width: 1024px) {
     .app-shell {
+      --sidebar-width: 260px;
       display: block;
       min-height: 100vh;
       width: 100%;
     }
 
+    .app-shell.sidebar-collapsed {
+      --sidebar-width: 78px;
+    }
+
     .app-content-wrapper {
-      margin-left: 260px;
-      width: calc(100% - 260px);
+      margin-left: var(--sidebar-width);
+      width: calc(100% - var(--sidebar-width));
       min-width: 0;
+      transition: margin-left 0.25s cubic-bezier(0.16, 1, 0.3, 1), width 0.25s cubic-bezier(0.16, 1, 0.3, 1);
     }
 
     .main-content {

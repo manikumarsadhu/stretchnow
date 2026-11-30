@@ -1,14 +1,13 @@
 <script>
   import Card from '../components/Card.svelte';
   import Button from '../components/Button.svelte';
-  import Modal from '../components/Modal.svelte';
   import { navigateTo } from '../stores/app.js';
   import { STRETCH_CATEGORIES, STRETCHES } from '../utils/stretches.js';
   import StretchAnimation from '../components/StretchAnimation.svelte';
 
   let selectedCategory = 'all';
   let searchQuery = '';
-  let activeModalStretch = null;
+  let selectedStretch = null;
 
   // Filters
   let filterDifficulty = 'all';
@@ -36,11 +35,14 @@
   });
 
   function openStretchModal(stretch) {
-    activeModalStretch = stretch;
+    selectedStretch = stretch;
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }
 
   function closeModal() {
-    activeModalStretch = null;
+    selectedStretch = null;
   }
 
   function resetFilters() {
@@ -52,6 +54,63 @@
 </script>
 
 <div class="library-screen animate-fade-in">
+  {#if selectedStretch}
+    <!-- In-Page Stretch Detail View -->
+    <div class="detail-page animate-fade-in">
+      <div class="detail-top-bar">
+        <button type="button" class="back-library-btn" on:click={closeModal}>
+          <span class="material-symbols-outlined">arrow_back</span>
+          <span>Back to Stretch Library</span>
+        </button>
+      </div>
+
+      <div class="header">
+        <h1 class="title">{selectedStretch.title}</h1>
+        <p class="subtitle">Targeted Muscles: {selectedStretch.targetMuscles || selectedStretch.target}</p>
+      </div>
+
+      <Card padding="md">
+        <div class="modal-stretch-content">
+          <div class="modal-anim-container detail-anim-container">
+            <StretchAnimation
+              id={selectedStretch.id}
+              videoUrl={selectedStretch.videoUrl}
+              poseName={selectedStretch.title}
+              duration={5}
+            />
+          </div>
+
+          <div class="modal-tags">
+            <span class="cat-tag">{selectedStretch.category}</span>
+            <span class="diff-tag diff-{selectedStretch.difficulty.toLowerCase()}">{selectedStretch.difficulty}</span>
+            <span class="duration-badge">⏱️ {selectedStretch.duration}s per side</span>
+          </div>
+
+          <div class="steps-section">
+            <h4>Execution Steps</h4>
+            <ol class="steps-list">
+              {#each selectedStretch.instructions as step}
+                <li>{step}</li>
+              {/each}
+            </ol>
+          </div>
+
+          {#if selectedStretch.benefits}
+            <div class="benefits-box">
+              <h4>💡 Why This Helps</h4>
+              <p>{selectedStretch.benefits}</p>
+            </div>
+          {/if}
+
+          <div class="modal-actions">
+            <Button variant="primary" fullWidth icon="play_arrow" onclick={() => { closeModal(); navigateTo('break'); }}>
+              Start Guided Break Routine
+            </Button>
+          </div>
+        </div>
+      </Card>
+    </div>
+  {:else}
   <!-- Page Header -->
   <div class="header">
     <h1 class="title">Stretch Library</h1>
@@ -196,56 +255,6 @@
       </div>
     {/each}
   </div>
-
-  <!-- Detail Modal -->
-  {#if activeModalStretch}
-    <Modal
-      isOpen={!!activeModalStretch}
-      title={activeModalStretch.title}
-      icon="fitness_center"
-      onclose={closeModal}
-    >
-      <div class="modal-stretch-content">
-        <div class="modal-anim-container">
-          <StretchAnimation
-            id={activeModalStretch.id}
-            videoUrl={activeModalStretch.videoUrl}
-            poseName={activeModalStretch.title}
-            duration={5}
-          />
-        </div>
-
-        <div class="modal-tags">
-          <span class="cat-tag">{activeModalStretch.category}</span>
-          <span class="diff-tag diff-{activeModalStretch.difficulty.toLowerCase()}">{activeModalStretch.difficulty}</span>
-          <span class="duration-badge">⏱️ {activeModalStretch.duration}s per side</span>
-        </div>
-
-        <p class="modal-target"><strong>Target Muscles:</strong> {activeModalStretch.targetMuscles || activeModalStretch.target}</p>
-
-        <div class="steps-section">
-          <h4>Execution Steps</h4>
-          <ol class="steps-list">
-            {#each activeModalStretch.instructions as step}
-              <li>{step}</li>
-            {/each}
-          </ol>
-        </div>
-
-        {#if activeModalStretch.benefits}
-          <div class="benefits-box">
-            <h4>💡 Why This Helps</h4>
-            <p>{activeModalStretch.benefits}</p>
-          </div>
-        {/if}
-
-        <div class="modal-actions">
-          <Button variant="primary" fullWidth icon="play_arrow" onclick={() => { closeModal(); navigateTo('break'); }}>
-            Start Guided Break Routine
-          </Button>
-        </div>
-      </div>
-    </Modal>
   {/if}
 </div>
 
@@ -758,5 +767,51 @@
       grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)) !important;
       gap: 16px !important;
     }
+  }
+
+  .detail-page {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    max-width: 780px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  .detail-top-bar {
+    display: flex;
+    align-items: center;
+  }
+
+  .back-library-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    padding: 8px 14px !important;
+    border-radius: 999px !important;
+    border: 1px solid var(--border-card) !important;
+    background: var(--surface-1) !important;
+    color: var(--text-heading) !important;
+    font-size: 0.88rem !important;
+    font-weight: 700 !important;
+    cursor: pointer !important;
+    margin: 0 !important;
+    width: auto !important;
+    box-shadow: var(--shadow-sm) !important;
+    transition: border-color 0.2s, color 0.2s, background-color 0.2s !important;
+  }
+
+  .back-library-btn:hover {
+    border-color: var(--primary) !important;
+    color: var(--primary) !important;
+    background: var(--primary-light) !important;
+  }
+
+  .back-library-btn .material-symbols-outlined {
+    font-size: 18px;
+  }
+
+  .detail-anim-container {
+    max-height: 360px;
   }
 </style>

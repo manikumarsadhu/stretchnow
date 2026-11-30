@@ -1,8 +1,16 @@
 import { writable } from 'svelte/store';
 import { loadState, saveState, resetState as clearStorageState, DEFAULT_STATE } from '../utils/storage.js';
-import { scheduleStretchReminders, stopScheduler, startAlarmRinging, stopAlarmRinging } from '../utils/notifications.js';
+import {
+  scheduleStretchReminders,
+  stopScheduler,
+  startAlarmRinging,
+  stopAlarmRinging,
+  sendStretchNotification,
+  registerSettingsProvider
+} from '../utils/notifications.js';
 import {
   getCurrentUser,
+  getUserAvatarUrl,
   logoutUser,
   databases,
   DATABASE_ID,
@@ -13,6 +21,7 @@ import {
   syncSettings,
   syncStatistics,
   syncDailyLog,
+  syncAchievement,
   COLLECTION_PROGRESS_ID,
   COLLECTION_PROFILES_ID,
   COLLECTION_SETTINGS_ID,
@@ -22,25 +31,81 @@ import {
 } from '../lib/appwrite.js';
 import { getAdaptiveInterval } from '../services/scheduler.js';
 import { formatTimelineTime } from '../utils/summaryGenerator.js';
-import { enqueue } from '../sync/queue.js';
+import { enqueue, clearQueue } from '../sync/queue.js';
 import { processQueue } from '../sync/manager.js';
-import { getLocalDateString, getMondayFirstDayIndex } from '../utils/date.js';
+import { getLocalDateString, getMondayFirstDayIndex, isSameCalendarWeek } from '../utils/date.js';
 import { mergeProfile, mergeSettings, mergeDailyLogs, mergeAchievements, mergeStatistics } from '../sync/merge.js';
+import { isAdminAuthenticated, setAdminAuthenticated } from '../services/aiUsage.js';
 
 const initialState = loadState();
 export const appStore = writable(initialState);
+let latestAppState = initialState;
+
+registerSettingsProvider(() => latestAppState?.settings || {});
 
 // Subscribe to automatically persist changes to LocalStorage
 appStore.subscribe(($app) => {
+  latestAppState = $app;
   if (typeof window !== 'undefined' && $app) {
     saveState($app);
   }
 });
 
-// Auto-initialize reminders on startup if enabled in settings
-if (typeof window !== 'undefined' && initialState.settings?.notificationsEnabled) {
-  scheduleStretchReminders(initialState.settings.reminderIntervalMinutes);
+function parseHHMM(str) {
+  if (!str || !str.includes(':')) return null;
+  const [h, m] = str.split(':').map(Number);
+  return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
 }
+
+function isWithinActiveSchedule(state) {
+  const settings = state?.settings || {};
+  const smart = settings.smartSchedule || {};
+  if (smart.activeMeetingMode || settings.meetingMode) return false;
+
+  const now = new Date();
+  const day = now.getDay();
+  if (smart.weekendMode && (day === 0 || day === 6)) return false;
+
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const startMin = parseHHMM(state?.user?.workStart);
+  const endMin = parseHHMM(state?.user?.workEnd);
+  if (startMin !== null && endMin !== null && (nowMin < startMin || nowMin >= endMin)) {
+    return false;
+  }
+
+  const lunchStartMin = parseHHMM(smart.lunchStart);
+  const lunchEndMin = parseHHMM(smart.lunchEnd);
+  if (lunchStartMin !== null && lunchEndMin !== null && nowMin >= lunchStartMin && nowMin < lunchEndMin) {
+    return false;
+  }
+
+  return true;
+}
+
+function handleScheduledReminderTick() {
+  if (!isWithinActiveSchedule(latestAppState)) return;
+  sendStretchNotification();
+  triggerAlarmRing();
+}
+
+function syncReminderScheduler(state) {
+  if (typeof window === 'undefined') return;
+  if (!state?.user?.appwriteId || !state?.settings?.notificationsEnabled) {
+    stopScheduler();
+    return;
+  }
+  const interval = getAdaptiveInterval(
+    state.settings.reminderIntervalMinutes || 45,
+    state.progress?.consecutiveSkips || 0
+  );
+  if (interval > 0) {
+    scheduleStretchReminders(interval, handleScheduledReminderTick);
+  } else {
+    stopScheduler();
+  }
+}
+
+const syncedAchievements = new Set();
 
 // Helper: sync progress to Appwrite database if user is logged in
 async function triggerCloudSync(state) {
@@ -48,6 +113,10 @@ async function triggerCloudSync(state) {
   if (!userId) return;
 
   const todayStr = getLocalDateString();
+  const todayReflection = state.progress?.reflections?.[todayStr] || {};
+  const historyEntries = Object.values(state.statistics?.dailyHistory || {});
+  const totalWaterFromHistory = historyEntries.reduce((sum, entry) => sum + (entry?.water || 0), 0);
+  const totalWater = Math.max(totalWaterFromHistory, state.progress.water || 0);
 
   // Enqueue user_progress write (matches Appwrite user_progress table)
   enqueue(COLLECTION_PROGRESS_ID, userId, 'update', {
@@ -94,15 +163,15 @@ async function triggerCloudSync(state) {
     sittingMinutes: 480,
     wellnessScore: state.progress.score || 100,
     xpEarned: state.progress.xp || 0,
-    mood: '🙂',
-    notes: '',
+    mood: todayReflection.mood || '🙂',
+    notes: todayReflection.notes || '',
     updatedAt: new Date().toISOString()
   });
 
   // Enqueue statistics write
   enqueue(COLLECTION_STATISTICS_ID, userId, 'update', {
     totalBreaks: state.progress.totalCompletedBreaks || 0,
-    totalWater: state.progress.water || 0,
+    totalWater,
     totalXP: state.progress.xp || 0,
     level: state.progress.level || 1,
     currentStreak: state.progress.streak || 1,
@@ -110,20 +179,32 @@ async function triggerCloudSync(state) {
     updatedAt: new Date().toISOString()
   });
 
+  // Sync any newly unlocked achievement badges
+  for (const badgeId of state.progress?.badges || []) {
+    if (!syncedAchievements.has(badgeId)) {
+      syncedAchievements.add(badgeId);
+      syncAchievement(userId, badgeId).catch(() => {});
+    }
+  }
+
   // Trigger background process execution
   processQueue();
 }
 
+const PUBLIC_ROUTES = ['splash', 'welcome', 'login'];
+
 // Helper actions
 export function navigateTo(route) {
   appStore.update((state) => {
+    const canAccessAdmin = route === 'admin' && isAdminAuthenticated();
+    const targetRoute = (!PUBLIC_ROUTES.includes(route) && !state.user?.appwriteId && !canAccessAdmin) ? 'login' : route;
     const nextProgress = {
       ...state.progress,
-      visitedAnalytics: state.progress.visitedAnalytics || route === 'statistics'
+      visitedAnalytics: state.progress.visitedAnalytics || targetRoute === 'statistics'
     };
     return {
       ...state,
-      route,
+      route: targetRoute,
       progress: nextProgress
     };
   });
@@ -147,17 +228,27 @@ let realtimeUnsubscribe = null;
 
 export async function checkAndSyncAuth() {
   const currentUser = await getCurrentUser();
-  if (currentUser) {
-    appStore.update((state) => ({
-      ...state,
-      user: {
-        ...state.user,
-        appwriteId: currentUser.$id,
-        email: currentUser.email,
-        name: currentUser.name || state.user.name,
-        isAnonymous: currentUser.email === ''
-      }
-    }));
+  if (!currentUser || !currentUser.email) {
+    if (currentUser && !currentUser.email) {
+      await logoutUser();
+    }
+    return null;
+  }
+
+  const userLocalState = loadState(currentUser.$id);
+  const avatarUrl = userLocalState.user?.avatarUrl || await getUserAvatarUrl(currentUser);
+  appStore.update((state) => ({
+    ...userLocalState,
+    route: state.route,
+    user: {
+      ...userLocalState.user,
+      appwriteId: currentUser.$id,
+      email: currentUser.email,
+      name: currentUser.name || userLocalState.user.name,
+      avatarUrl: avatarUrl || userLocalState.user?.avatarUrl || null,
+      isAnonymous: false
+    }
+  }));
 
     // Setup Realtime WebSocket Listener if not active
     if (!realtimeUnsubscribe) {
@@ -186,16 +277,16 @@ export async function checkAndSyncAuth() {
 
     try {
       const todayStr = getLocalDateString();
-      const dailyLogDocId = `${currentUser.$id}_${todayStr}`;
 
-      const [remoteProgress, remoteStats, remoteSettings, remoteProfile, remoteDailyLog, remoteAchievements] = await Promise.all([
+      const [remoteProgress, remoteStats, remoteSettings, remoteProfile, remoteDailyLogsList, remoteAchievements] = await Promise.all([
         databases.getDocument(DATABASE_ID, COLLECTION_PROGRESS_ID, currentUser.$id).catch(() => null),
         databases.getDocument(DATABASE_ID, COLLECTION_STATISTICS_ID, currentUser.$id).catch(() => null),
         databases.getDocument(DATABASE_ID, COLLECTION_SETTINGS_ID, currentUser.$id).catch(() => null),
         databases.getDocument(DATABASE_ID, COLLECTION_PROFILES_ID, currentUser.$id).catch(() => null),
-        databases.getDocument(DATABASE_ID, COLLECTION_DAILY_LOGS_ID, dailyLogDocId).catch(() => null),
+        databases.listDocuments(DATABASE_ID, COLLECTION_DAILY_LOGS_ID, [Query.equal('userId', currentUser.$id), Query.limit(30)]).catch(() => null),
         databases.listDocuments(DATABASE_ID, COLLECTION_ACHIEVEMENTS_ID, [Query.equal('userId', currentUser.$id)]).catch(() => null)
       ]);
+      const remoteDailyLog = remoteDailyLogsList?.documents?.find((doc) => doc.date === todayStr) || null;
 
       appStore.update((state) => {
         let nextState = { ...state };
@@ -300,10 +391,73 @@ export async function checkAndSyncAuth() {
           };
         }
 
-        // 5. Merge Achievements
+        // 4b. Rebuild dailyHistory, weekly chart arrays, and reflections from remote daily_logs
+        if (remoteDailyLogsList && Array.isArray(remoteDailyLogsList.documents)) {
+          const dailyHistory = { ...(nextState.statistics?.dailyHistory || {}) };
+          const dailyBreaks = [...(nextState.statistics?.dailyBreaks || [0, 0, 0, 0, 0, 0, 0])];
+          const waterIntake = [...(nextState.statistics?.waterIntake || [0, 0, 0, 0, 0, 0, 0])];
+          const sittingHours = [...(nextState.statistics?.sittingHours || [0, 0, 0, 0, 0, 0, 0])];
+          const reflections = { ...(nextState.progress?.reflections || {}) };
+
+          for (const doc of remoteDailyLogsList.documents) {
+            if (!doc?.date) continue;
+            const docBreaks = doc.breaksCompleted ?? 0;
+            const docWater = doc.waterCups ?? 0;
+            const docScore = doc.wellnessScore ?? 100;
+            const existing = dailyHistory[doc.date] || {};
+
+            dailyHistory[doc.date] = {
+              ...existing,
+              date: doc.date,
+              breaks: Math.max(existing.breaks || 0, docBreaks),
+              water: Math.max(existing.water || 0, docWater),
+              score: existing.score ?? docScore
+            };
+
+            if ((doc.mood || doc.notes) && !reflections[doc.date]) {
+              reflections[doc.date] = {
+                mood: doc.mood || '🙂',
+                notes: doc.notes || '',
+                score: docScore,
+                breaks: docBreaks,
+                water: docWater
+              };
+            }
+
+            if (isSameCalendarWeek(doc.date, todayStr)) {
+              const dayIdx = getMondayFirstDayIndex(new Date(`${doc.date}T12:00:00`));
+              dailyBreaks[dayIdx] = Math.max(dailyBreaks[dayIdx] || 0, docBreaks);
+              waterIntake[dayIdx] = Math.max(waterIntake[dayIdx] || 0, docWater);
+              if (doc.sittingMinutes) {
+                sittingHours[dayIdx] = Math.max(sittingHours[dayIdx] || 0, Math.round((doc.sittingMinutes / 60) * 10) / 10);
+              }
+            }
+          }
+
+          nextState.statistics = {
+            ...nextState.statistics,
+            dailyHistory,
+            dailyBreaks,
+            waterIntake,
+            sittingHours
+          };
+          nextState.progress = {
+            ...nextState.progress,
+            reflections
+          };
+        }
+
+        // 5. Merge Achievements & sync any local-only badges to Appwrite
         if (remoteAchievements && remoteAchievements.documents) {
           const remoteBadgeIds = remoteAchievements.documents.map((doc) => doc.badgeId);
+          remoteBadgeIds.forEach((id) => syncedAchievements.add(id));
           const mergedBadges = mergeAchievements(state.progress.badges || [], remoteBadgeIds);
+          for (const badgeId of mergedBadges) {
+            if (!syncedAchievements.has(badgeId)) {
+              syncedAchievements.add(badgeId);
+              syncAchievement(currentUser.$id, badgeId).catch(() => {});
+            }
+          }
           nextState.progress = {
             ...nextState.progress,
             badges: mergedBadges
@@ -315,17 +469,27 @@ export async function checkAndSyncAuth() {
         if (!remoteProfile) syncProfile(currentUser.$id, nextState.user).catch(() => {});
         if (!remoteSettings) syncSettings(currentUser.$id, nextState.settings).catch(() => {});
         if (!remoteStats) syncStatistics(currentUser.$id, nextState.statistics).catch(() => {});
-        if (!remoteDailyLog) syncDailyLog(currentUser.$id, todayStr, nextState.progress).catch(() => {});
+        if (!remoteDailyLog) {
+          const todayRef = nextState.progress?.reflections?.[todayStr] || {};
+          syncDailyLog(currentUser.$id, todayStr, {
+            ...nextState.progress,
+            mood: todayRef.mood || '🙂',
+            notes: todayRef.notes || ''
+          }).catch(() => {});
+        }
 
         return nextState;
       });
     } catch (err) {
       console.warn("Could not load cloud documents on startup:", err);
     }
-  }
+
+  syncReminderScheduler(latestAppState);
+  return currentUser;
 }
 
 export async function logoutAppwriteSession() {
+  stopScheduler();
   if (realtimeUnsubscribe) {
     try {
       realtimeUnsubscribe();
@@ -335,6 +499,9 @@ export async function logoutAppwriteSession() {
     realtimeUnsubscribe = null;
   }
   await logoutUser();
+  clearQueue();
+  syncedAchievements.clear();
+  setAdminAuthenticated(false);
   appStore.update((state) => ({
     ...state,
     user: {
@@ -352,7 +519,7 @@ export async function logoutAppwriteSession() {
       ...DEFAULT_STATE.statistics
     },
     notifications: [...DEFAULT_STATE.notifications],
-    route: 'login'
+    route: 'welcome'
   }));
 }
 
@@ -368,23 +535,12 @@ export function updateSettings(settingsData) {
       updatedAt: new Date().toISOString()
     };
     
-    if (updatedSettings.notificationsEnabled) {
-      // Calculate dynamic intervals based on current skips
-      const interval = getAdaptiveInterval(updatedSettings.reminderIntervalMinutes, state.progress.consecutiveSkips);
-      if (interval > 0) {
-        scheduleStretchReminders(interval, () => triggerAlarmRing());
-      } else {
-        stopScheduler();
-      }
-    } else {
-      stopScheduler();
-    }
-    
     const nextState = {
       ...state,
       settings: updatedSettings
     };
 
+    syncReminderScheduler(nextState);
     triggerCloudSync(nextState);
     return nextState;
   });
@@ -416,20 +572,13 @@ export function updateSmartSchedule(smartScheduleData) {
       smartSchedule: nextSmartSchedule
     };
 
-    // Re-schedule based on new smart schedule configurations
-    if (nextSettings.notificationsEnabled) {
-      const interval = getAdaptiveInterval(nextSettings.reminderIntervalMinutes, state.progress.consecutiveSkips);
-      if (interval > 0) {
-        scheduleStretchReminders(interval);
-      } else {
-        stopScheduler();
-      }
-    }
-
-    return {
+    const nextState = {
       ...state,
       settings: nextSettings
     };
+
+    syncReminderScheduler(nextState);
+    return nextState;
   });
 }
 
@@ -538,7 +687,7 @@ export function toggleMeetingMode() {
         stopScheduler();
       } else {
         const interval = getAdaptiveInterval(nextState.settings.reminderIntervalMinutes, nextState.progress.consecutiveSkips);
-        if (interval > 0) scheduleStretchReminders(interval);
+        if (interval > 0) scheduleStretchReminders(interval, handleScheduledReminderTick);
       }
     }
     
@@ -554,7 +703,7 @@ export function skipBreakAction() {
     
     if (state.settings.notificationsEnabled) {
       if (nextInterval > 0) {
-        scheduleStretchReminders(nextInterval);
+        scheduleStretchReminders(nextInterval, handleScheduledReminderTick);
         if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
           new Notification("StretchNow Delay", {
             body: `We noticed you're busy! Reminders extended to every ${nextInterval} mins.`,
@@ -632,7 +781,7 @@ export function undoAction() {
         const baseInterval = state.settings.reminderIntervalMinutes || 45;
         const prevInterval = getAdaptiveInterval(baseInterval, nextProgress.consecutiveSkips);
         if (prevInterval > 0) {
-          scheduleStretchReminders(prevInterval);
+          scheduleStretchReminders(prevInterval, handleScheduledReminderTick);
         } else {
           stopScheduler();
         }
@@ -691,13 +840,22 @@ export function addReflection(dateStr, reflectionData) {
       ...reflections[dateStr],
       ...reflectionData
     };
-    return {
+    const nextState = {
       ...state,
       progress: {
         ...state.progress,
         reflections
       }
     };
+    triggerCloudSync(nextState);
+    const userId = nextState.user?.appwriteId;
+    if (userId && dateStr !== getLocalDateString()) {
+      syncDailyLog(userId, dateStr, {
+        ...nextState.progress,
+        ...reflections[dateStr]
+      }).catch(() => {});
+    }
+    return nextState;
   });
 }
 
@@ -748,7 +906,7 @@ export function importBackupAction(backupData) {
     if (nextState.settings.notificationsEnabled) {
       const interval = getAdaptiveInterval(nextState.settings.reminderIntervalMinutes, nextState.progress.consecutiveSkips);
       if (interval > 0) {
-        scheduleStretchReminders(interval);
+        scheduleStretchReminders(interval, handleScheduledReminderTick);
       } else {
         stopScheduler();
       }
@@ -849,7 +1007,7 @@ export function completeBreak(scoreEarned = 50) {
     
     // Restore scheduling to normal base interval since break is completed
     if (state.settings.notificationsEnabled) {
-      scheduleStretchReminders(state.settings.reminderIntervalMinutes || 45);
+      scheduleStretchReminders(state.settings.reminderIntervalMinutes || 45, handleScheduledReminderTick);
     }
     
     const timeline = [...(state.progress.timeline || [])];
@@ -955,8 +1113,21 @@ export function completeBreak(scoreEarned = 50) {
 }
 
 export function resetAppState() {
-  const reset = clearStorageState();
-  appStore.set(reset);
+  appStore.update((state) => {
+    const userId = state.user?.appwriteId || null;
+    const reset = clearStorageState(userId);
+    if (!userId) return reset;
+    return {
+      ...reset,
+      user: {
+        ...reset.user,
+        appwriteId: state.user.appwriteId,
+        email: state.user.email,
+        name: state.user.name,
+        isAnonymous: false
+      }
+    };
+  });
 }
 
 export function addNotification({ type = 'break', title, message, actionRoute = null, actionLabel = null, icon = 'notifications' }) {
@@ -1054,7 +1225,7 @@ export function startTodayAction() {
     };
 
     if (state.settings?.notificationsEnabled) {
-      scheduleStretchReminders(state.settings.reminderIntervalMinutes || 45);
+      scheduleStretchReminders(state.settings.reminderIntervalMinutes || 45, handleScheduledReminderTick);
     }
 
     const nextState = {

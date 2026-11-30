@@ -10,6 +10,7 @@ const UNANSWERED_KEY = 'stretchnow_ai_unanswered';
 const TOPICS_KEY = 'stretchnow_ai_topics';
 
 const DEFAULT_DAILY_LIMIT = 10;
+export const ADMIN_EMAIL = 'admin@stretchnow.app';
 const DEFAULT_ADMIN_PASSWORD = 'admin'; // Easy default with option to change
 
 /**
@@ -389,6 +390,13 @@ export function verifyAdminPassword(password) {
     setAdminAuthenticated(true);
   }
   return valid;
+}
+
+export function verifyAdminCredentials(email, password) {
+  if (String(email || '').trim().toLowerCase() !== ADMIN_EMAIL) {
+    return false;
+  }
+  return verifyAdminPassword(password);
 }
 
 export function updateAdminPassword(newPassword) {

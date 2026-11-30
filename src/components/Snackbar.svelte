@@ -47,15 +47,14 @@
 <style>
   .snackbar-wrapper {
     position: fixed;
-    bottom: 24px;
-    left: 50%;
-    transform: translateX(-50%);
+    top: 20px;
+    right: 20px;
     z-index: 9995;
     pointer-events: none;
     display: flex;
-    justify-content: center;
+    justify-content: flex-end;
     width: auto;
-    max-width: calc(100vw - 32px);
+    max-width: calc(100vw - 40px);
   }
 
   .snackbar-card {
@@ -148,8 +147,10 @@
 
   @media (max-width: 768px) {
     .snackbar-wrapper {
-      bottom: 84px; /* Float above BottomNav */
-      width: calc(100% - 32px);
+      top: 12px;
+      right: 12px;
+      left: 12px;
+      max-width: none;
     }
 
     .snackbar-card {

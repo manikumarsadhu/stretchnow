@@ -35,6 +35,10 @@ export const ROUTE_METADATA = {
     title: 'Wellness Analytics & Habit Progress | StretchNow',
     description: 'View your stretching consistency, break trends, hydration stats, and long-term health progress.'
   },
+  goals: {
+    title: 'Daily Goals & Milestones | StretchNow',
+    description: 'Customize your daily stretch and hydration targets and track unlocked achievement badges.'
+  },
   settings: {
     title: 'Preferences & Reminder Schedule | StretchNow',
     description: 'Configure notification preferences, sound alerts, theme settings, and cloud data backups.'

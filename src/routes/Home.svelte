@@ -32,15 +32,19 @@
     ? { key: 'good', label: 'Good', icon: 'thumb_up' } 
     : { key: 'focus', label: 'Needs Focus', icon: 'track_changes' };
 
+  $: posturePercent = Math.max(0, Math.min(100, breakPercent - (progress.consecutiveSkips || 0) * 10));
+  $: movementPercent = Math.min(100, Math.round((breakPercent * 0.7) + (Math.min(progress.streak ?? 0, 7) / 7) * 30));
+
   $: focusAreas = [
     waterPercent < 60 && `Hydration (${waterPercent}%)`,
-    breakPercent < 60 && `Breaks (${breakPercent}%)`
+    breakPercent < 60 && `Breaks (${breakPercent}%)`,
+    posturePercent < 60 && `Posture (${posturePercent}%)`
   ].filter(Boolean);
 
   // Dynamic Greeting
   const currentHour = new Date().getHours();
   const greetingTime = currentHour < 12 ? 'Good Morning' : currentHour < 18 ? 'Good Afternoon' : 'Good Evening';
-  $: streakDays = progress.streak || 7;
+  $: streakDays = progress.streak ?? 0;
   $: dynamicStreakSubtext = streakDays > 1 
     ? `🔥 You're on a ${streakDays}-day streak! Let's keep it going.` 
     : `🔥 Start your posture streak today with a 2-minute break!`;
@@ -105,47 +109,109 @@
   let isNotificationCenterOpen = false;
   $: unreadCount = ($appStore?.notifications || []).filter((n) => n.unread).length;
 
+  $: localCoachTip = (progress.completedBreaksToday || 0) === 0
+    ? `No breaks taken yet today, ${user.name || 'Friend'}. Start a 2-minute stretch to release neck & shoulder tension.`
+    : (progress.water || 0) < waterGoal / 2
+    ? `You've logged ${progress.water || 0}/${waterGoal} water cups. Drink a glass and roll your shoulders back.`
+    : (progress.completedBreaksToday || 0) < breakGoal
+    ? `Great pace! ${breakGoal - (progress.completedBreaksToday || 0)} more break${breakGoal - (progress.completedBreaksToday || 0) > 1 ? 's' : ''} to hit today's posture goal.`
+    : 'Awesome consistency today! Keep your screen at eye level and shoulders relaxed.';
+
+  function openAIChatbot() {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('open-chatbot'));
+    }
+  }
+
   // Goals
   $: breakGoal = user.dailyBreakGoal || 6;
   $: waterGoal = user.dailyWaterGoal || 8;
 
-  function calcNextBreak(start, end, interval) {
-    if (!start || !end || !interval) return null;
+  function parseTimeToMinutes(timeStr) {
+    if (!timeStr || !timeStr.includes(':')) return null;
+    const [h, m] = timeStr.split(':').map(Number);
+    return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+  }
+
+  function formatMinutes12h(totalMin) {
+    const h = Math.floor(totalMin / 60) % 24;
+    const m = totalMin % 60;
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    const h12 = h % 12 || 12;
+    return `${h12}:${String(m).padStart(2, '0')} ${ampm}`;
+  }
+
+  function calcNextBreak(start, end, interval, smartSchedule = {}) {
+    if (smartSchedule?.activeMeetingMode || settings?.meetingMode) {
+      return { status: 'paused', label: 'Paused (Meeting Mode)', subtext: 'Reminders silenced while in a meeting', inMin: null };
+    }
+
     const now = new Date();
+    const day = now.getDay();
+    if (smartSchedule?.weekendMode && (day === 0 || day === 6)) {
+      return { status: 'weekend', label: 'Weekend', subtext: 'Weekend Mode active — rest up!', inMin: null };
+    }
+
+    const startMin = parseTimeToMinutes(start);
+    const endMin = parseTimeToMinutes(end);
+    if (startMin === null || endMin === null || !interval) {
+      return { status: 'outside', label: '--', subtext: 'Configure work hours in Settings', inMin: null };
+    }
+
     const nowMin = now.getHours() * 60 + now.getMinutes();
-    const [sh, sm] = start.split(':').map(Number);
-    const [eh, em] = end.split(':').map(Number);
-    const startMin = sh * 60 + sm;
-    const endMin   = eh * 60 + em;
-    if (nowMin >= endMin || nowMin < startMin) return { time: '05:00 PM', inMin: 24 };
+    if (nowMin < startMin) {
+      return { status: 'outside', label: formatMinutes12h(startMin), subtext: `Workday starts at ${formatMinutes12h(startMin)}`, inMin: null };
+    }
+    if (nowMin >= endMin) {
+      return { status: 'outside', label: 'Done', subtext: `Workday ended at ${formatMinutes12h(endMin)}`, inMin: null };
+    }
+
+    const lunchStartMin = parseTimeToMinutes(smartSchedule?.lunchStart);
+    const lunchEndMin = parseTimeToMinutes(smartSchedule?.lunchEnd);
+    const hasLunch = lunchStartMin !== null && lunchEndMin !== null && lunchEndMin > lunchStartMin;
+
+    if (hasLunch && nowMin >= lunchStartMin && nowMin < lunchEndMin) {
+      return {
+        status: 'lunch',
+        label: `${lunchEndMin - nowMin} min`,
+        subtext: `Lunch break until ${formatMinutes12h(lunchEndMin)}`,
+        inMin: lunchEndMin - nowMin
+      };
+    }
 
     let nextMin = startMin + interval;
     while (nextMin < nowMin) nextMin += interval;
-    if (nextMin >= endMin) return { time: '05:00 PM', inMin: 24 };
+    if (hasLunch && nextMin >= lunchStartMin && nextMin < lunchEndMin) {
+      nextMin = lunchEndMin;
+    }
+
+    if (nextMin >= endMin) {
+      return { status: 'outside', label: 'Done', subtext: `No more breaks before ${formatMinutes12h(endMin)}`, inMin: null };
+    }
 
     const diffMin = nextMin - nowMin;
-    if (diffMin <= 0) return { time: 'Now', inMin: 0 };
+    if (diffMin <= 0) {
+      return { status: 'active', label: 'Ready!', subtext: 'Scheduled for Now', inMin: 0 };
+    }
 
-    const h = Math.floor(nextMin / 60) % 24;
-    const m = nextMin % 60;
-    const ampm = h >= 12 ? 'PM' : 'AM';
-    const h12  = h % 12 || 12;
-    return {
-      time: `${h12}:${String(m).padStart(2,'0')} ${ampm}`,
-      inMin: diffMin
-    };
+    const timeStr = formatMinutes12h(nextMin);
+    return { status: 'active', label: timeStr, subtext: `Scheduled for ${timeStr}`, inMin: diffMin };
   }
 
-  let nextBreak = { time: '05:00 PM', inMin: 24 };
+  let nextBreak = { status: 'active', label: '--', subtext: 'Calculating schedule...', inMin: null };
   let nextBreakInterval = null;
 
   function refreshNextBreak() {
-    const calc = calcNextBreak(
+    nextBreak = calcNextBreak(
       user.workStart || '09:00',
       user.workEnd || '17:00',
-      settings.reminderIntervalMinutes || 45
+      settings.reminderIntervalMinutes || 45,
+      settings.smartSchedule || {}
     );
-    if (calc) nextBreak = calc;
+  }
+
+  $: if (user || settings) {
+    refreshNextBreak();
   }
 
   // ── Milestone Tracking (only fires on user interaction, never on initial mount) ──
@@ -192,7 +258,7 @@
     }
   }
 
-  $: isBreakDue = nextBreak && nextBreak.inMin <= 0;
+  $: isBreakDue = nextBreak && nextBreak.status === 'active' && nextBreak.inMin !== null && nextBreak.inMin <= 0;
 
   onMount(() => {
     refreshNextBreak();
@@ -225,17 +291,6 @@
           <span class="bell-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>
         {/if}
       </button>
-      <button 
-        type="button"
-        class="alerts-pill {settings.meetingMode ? 'muted' : 'active'}"
-        on:click={() => navigateTo('settings')}
-        title={settings.meetingMode ? 'Meeting Mode Active (Alerts Paused)' : 'Alerts Active'}
-        aria-label="Alerts Status"
-      >
-        <span class="material-symbols-outlined pill-bell">
-          {settings.meetingMode ? 'notifications_off' : 'notifications_active'}
-        </span>
-      </button>
     </div>
   </header>
 
@@ -260,6 +315,9 @@
         <button type="button" class="exit-focus-btn" on:click={() => focusMode = false}>Exit Focus Mode</button>
       </div>
     </div>
+
+  {:else if isSummaryOpen}
+    <WellnessSummaryModal onclose={() => isSummaryOpen = false} />
 
   {:else}
 
@@ -322,14 +380,20 @@
               <Button variant="outline" size="md" icon="restart_alt" onclick={handleStartToday}>
                 Resume Workday
               </Button>
+              <Button variant="secondary" size="md" icon="summarize" onclick={() => isSummaryOpen = true}>
+                Daily Summary
+              </Button>
               <Button variant="primary" size="md" icon="insights" onclick={() => navigateTo('statistics')}>
-                View Daily Report
+                View Report
               </Button>
             </div>
           </div>
         </Card>
 
-      {:else}
+      {:else if isSummaryOpen}
+    <WellnessSummaryModal onclose={() => isSummaryOpen = false} />
+
+  {:else}
         <!-- State C: Workday Active -->
         <Card variant="hero" padding="lg">
           <div class="hero-card-inner">
@@ -343,10 +407,22 @@
               </button>
             </div>
 
-            <div class="hero-countdown">
-              {isBreakDue ? 'Ready!' : `${nextBreak.inMin} min`}
+            <div class="hero-countdown {nextBreak.status === 'paused' ? 'paused-countdown' : ''}">
+              {nextBreak.status === 'active' ? (isBreakDue ? 'Ready!' : `${nextBreak.inMin} min`) : nextBreak.label}
             </div>
-            <p class="hero-scheduled">Scheduled for {nextBreak.time || '03:45 PM'}</p>
+            <p class="hero-scheduled">{nextBreak.subtext}</p>
+
+            <div class="hero-progress-chips">
+              <div class="hero-chip">
+                <span class="material-symbols-outlined">self_improvement</span>
+                <span>Breaks: <strong>{progress.completedBreaksToday || 0}/{breakGoal}</strong></span>
+              </div>
+              <div class="hero-chip">
+                <span class="material-symbols-outlined">water_drop</span>
+                <span>Water: <strong>{progress.water || 0}/{waterGoal}</strong></span>
+              </div>
+            </div>
+
             <div class="hero-cta-wrap">
               <Button variant="secondary" size="lg" icon="play_arrow" fullWidth onclick={() => navigateTo('break')}>
                 Start Stretch
@@ -372,9 +448,14 @@
               </span>
             </div>
           </div>
-          <button type="button" class="btn-summary-link" on:click={() => navigateTo('statistics')}>
-            Report <span class="material-symbols-outlined">chevron_right</span>
-          </button>
+          <div class="wellness-header-actions">
+            <button type="button" class="btn-summary-link" on:click={() => isSummaryOpen = true}>
+              Summary
+            </button>
+            <button type="button" class="btn-summary-link" on:click={() => navigateTo('statistics')}>
+              Report <span class="material-symbols-outlined">chevron_right</span>
+            </button>
+          </div>
         </div>
 
         <div class="rating-bar-track">
@@ -383,28 +464,32 @@
 
         <!-- 4-Pillar Score Breakdown -->
         <div class="pillar-grid">
-          <div class="pillar-item">
+          <div class="pillar-item" class:item-focus={posturePercent < 60}>
             <span class="pillar-title">Posture</span>
-            <span class="pillar-val">90%</span>
-            <span class="pillar-tag tag-good">Optimal</span>
+            <span class="pillar-val" class:val-focus={posturePercent < 60}>{posturePercent}%</span>
+            <span class="pillar-tag" class:tag-focus={posturePercent < 60} class:tag-good={posturePercent >= 60}>
+              {posturePercent >= 80 ? 'Optimal' : posturePercent >= 60 ? 'Good' : 'Needs Focus'}
+            </span>
           </div>
           <div class="pillar-item" class:item-focus={waterPercent < 60}>
             <span class="pillar-title">Hydration</span>
             <span class="pillar-val" class:val-focus={waterPercent < 60}>{waterPercent}%</span>
             <span class="pillar-tag" class:tag-focus={waterPercent < 60} class:tag-good={waterPercent >= 60}>
-              {waterPercent < 60 ? 'Needs Focus' : 'Good'}
+              {waterPercent >= 80 ? 'Optimal' : waterPercent >= 60 ? 'Good' : 'Needs Focus'}
             </span>
           </div>
-          <div class="pillar-item">
+          <div class="pillar-item" class:item-focus={movementPercent < 60}>
             <span class="pillar-title">Movement</span>
-            <span class="pillar-val">85%</span>
-            <span class="pillar-tag tag-good">Optimal</span>
+            <span class="pillar-val" class:val-focus={movementPercent < 60}>{movementPercent}%</span>
+            <span class="pillar-tag" class:tag-focus={movementPercent < 60} class:tag-good={movementPercent >= 60}>
+              {movementPercent >= 80 ? 'Optimal' : movementPercent >= 60 ? 'Good' : 'Needs Focus'}
+            </span>
           </div>
           <div class="pillar-item" class:item-focus={breakPercent < 60}>
             <span class="pillar-title">Breaks</span>
             <span class="pillar-val" class:val-focus={breakPercent < 60}>{breakPercent}%</span>
             <span class="pillar-tag" class:tag-focus={breakPercent < 60} class:tag-good={breakPercent >= 60}>
-              {breakPercent < 60 ? 'Needs Focus' : 'Good'}
+              {breakPercent >= 80 ? 'Optimal' : breakPercent >= 60 ? 'Good' : 'Needs Focus'}
             </span>
           </div>
         </div>
@@ -430,16 +515,21 @@
             <span class="ai-title-badge">AI Ergonomics Coach</span>
           </div>
           <h3 class="ai-insight-headline">
-            {(progress.completedBreaksToday || 0) < 2 
-              ? 'You skipped afternoon breaks. Neck strain risk is increasing.' 
-              : 'Great posture consistency today! Keep momentum.'}
+            {(progress.completedBreaksToday || 0) === 0
+              ? 'Ready for your first posture reset today'
+              : (progress.completedBreaksToday || 0) < breakGoal
+              ? `${progress.completedBreaksToday} of ${breakGoal} breaks completed today`
+              : 'Daily break goal achieved! Keep momentum.'}
           </h3>
           <p class="ai-insight-body">
-            Recommendation: Take a 2-minute upper back & shoulder stretch to release desk tension.
+            {localCoachTip}
           </p>
           <div class="ai-btn-row">
             <Button variant="primary" size="sm" icon="play_arrow" onclick={() => navigateTo('break')}>
               Start Stretch
+            </Button>
+            <Button variant="outline" size="sm" icon="smart_toy" onclick={openAIChatbot}>
+              Ask AI Coach
             </Button>
           </div>
         </div>
@@ -454,38 +544,37 @@
           Today's Timeline
         </h3>
         <div class="timeline-feed">
-          <div class="timeline-item">
-            <div class="timeline-dot dot-start"></div>
-            <div class="timeline-info">
-              <span class="timeline-time">{user.workStart || '09:00 AM'}</span>
-              <span class="timeline-text">Started Workday</span>
-            </div>
-          </div>
-          {#if (progress.completedBreaksToday || 0) > 0}
+          {#if progress.timeline && progress.timeline.length > 0}
+            {#each progress.timeline as entry}
+              <div class="timeline-item">
+                <div class="timeline-dot {entry.type === 'start' ? 'dot-start' : entry.type === 'stretch' ? 'dot-break' : entry.type === 'water' ? 'dot-water' : 'dot-lunch'}"></div>
+                <div class="timeline-info">
+                  <span class="timeline-time">{entry.time}</span>
+                  <span class="timeline-text">{entry.label}</span>
+                </div>
+              </div>
+            {/each}
+          {:else if isSummaryOpen}
+    <WellnessSummaryModal onclose={() => isSummaryOpen = false} />
+
+  {:else}
             <div class="timeline-item">
-              <div class="timeline-dot dot-break"></div>
+              <div class="timeline-dot dot-start"></div>
               <div class="timeline-info">
-                <span class="timeline-time">10:15 AM</span>
-                <span class="timeline-text">Desk Stretch Completed ✓ (+50 XP)</span>
+                <span class="timeline-time">{user.workStart || '09:00'}</span>
+                <span class="timeline-text">No activity logged yet today — start your workday or log a stretch!</span>
               </div>
             </div>
           {/if}
-          {#if (progress.water || 0) > 0}
+          {#if settings.smartSchedule?.lunchStart}
             <div class="timeline-item">
-              <div class="timeline-dot dot-water"></div>
+              <div class="timeline-dot dot-lunch"></div>
               <div class="timeline-info">
-                <span class="timeline-time">11:30 AM</span>
-                <span class="timeline-text">Hydration Glass Logged 💧 ({progress.water || 0} cups)</span>
+                <span class="timeline-time">{settings.smartSchedule.lunchStart} - {settings.smartSchedule.lunchEnd || '13:00'}</span>
+                <span class="timeline-text">Scheduled Lunch Break Pause</span>
               </div>
             </div>
           {/if}
-          <div class="timeline-item">
-            <div class="timeline-dot dot-lunch"></div>
-            <div class="timeline-info">
-              <span class="timeline-time">12:30 PM</span>
-              <span class="timeline-text">Lunch Break Pause</span>
-            </div>
-          </div>
         </div>
       </Card>
     </section>
@@ -509,10 +598,6 @@
   {/if}
 
   <!-- Modals -->
-  {#if isSummaryOpen}
-    <WellnessSummaryModal isOpen={isSummaryOpen} onclose={() => isSummaryOpen = false} />
-  {/if}
-
   {#if isNotificationCenterOpen}
     <NotificationCenterModal isOpen={isNotificationCenterOpen} onclose={() => isNotificationCenterOpen = false} />
   {/if}
@@ -703,6 +788,10 @@
     flex-direction: column;
     gap: 16px;
     width: 100%;
+    max-width: 540px;
+    margin: 24px auto;
+    grid-column: 1 / -1;
+    justify-self: center;
   }
   .focus-ring-content {
     display: flex;
@@ -789,6 +878,37 @@
     font-weight: 900;
     margin: 12px 0 4px;
     letter-spacing: -0.03em;
+  }
+
+  .hero-countdown.paused-countdown {
+    font-size: 1.55rem;
+    line-height: 1.25;
+  }
+
+  .hero-progress-chips {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 10px 0 4px;
+  }
+
+  .hero-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: #ffffff;
+  }
+
+  .hero-chip .material-symbols-outlined {
+    font-size: 16px;
   }
   .hero-scheduled {
     font-size: 0.88rem;
@@ -1016,6 +1136,12 @@
     color: var(--color-success);
     border: 1px solid rgba(16, 185, 129, 0.35);
   }
+  .wellness-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
   .btn-summary-link {
     background: none;
     border: none;
@@ -1164,6 +1290,9 @@
   }
   .ai-btn-row {
     margin-top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
   }
 
   /* Timeline */

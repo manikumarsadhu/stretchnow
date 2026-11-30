@@ -701,9 +701,11 @@
               <span>Resets tomorrow at midnight. Upgrade or sign in as Admin for unlimited access.</span>
             </div>
           </div>
-          <button type="button" class="admin-link-btn" on:click={handleGoToAdmin}>
-            Admin Login
-          </button>
+          {#if isAdminAuthenticated()}
+            <button type="button" class="admin-link-btn" on:click={handleGoToAdmin}>
+              Admin Console
+            </button>
+          {/if}
         </div>
       {/if}
 

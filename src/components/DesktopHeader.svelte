@@ -1,5 +1,6 @@
 <script>
   import { appStore, navigateTo } from '../stores/app.js';
+  import { isAdminAuthenticated } from '../services/aiUsage.js';
   import NotificationCenterModal from './NotificationCenterModal.svelte';
 
   $: user = $appStore?.user || {};
@@ -7,6 +8,9 @@
   $: unreadCount = ($appStore?.notifications || []).filter((n) => n.unread).length;
 
   let isNotificationCenterOpen = false;
+
+  let avatarFailed = false;
+  $: if (user?.avatarUrl) avatarFailed = false;
 
   const currentHour = new Date().getHours();
   const greetingTime = currentHour < 12 ? 'Good Morning' : currentHour < 18 ? 'Good Afternoon' : 'Good Evening';
@@ -16,6 +20,7 @@
     : (route === 'break') ? 'Active Stretch Session 🧘'
     : (route === 'library') ? 'Stretch Routine Library 📚'
     : (route === 'statistics') ? 'Personal Wellness Analytics 📊'
+    : (route === 'goals') ? 'Daily Goals & Milestones 🎯'
     : (route === 'settings') ? 'Application Preferences ⚙️'
     : 'StretchNow Dashboard';
 </script>
@@ -52,16 +57,18 @@
         {/if}
       </button>
 
-      <!-- Admin Console Quick Trigger -->
-      <button 
-        type="button" 
-        class="header-action-btn admin-btn" 
-        on:click={() => navigateTo('admin')}
-        title="Admin Console & AI Control Center"
-        aria-label="Open Admin Console"
-      >
-        <span class="material-symbols-outlined">admin_panel_settings</span>
-      </button>
+      {#if isAdminAuthenticated()}
+        <!-- Admin Console Quick Trigger -->
+        <button 
+          type="button" 
+          class="header-action-btn admin-btn" 
+          on:click={() => navigateTo('admin')}
+          title="Admin Console & AI Control Center"
+          aria-label="Open Admin Console"
+        >
+          <span class="material-symbols-outlined">admin_panel_settings</span>
+        </button>
+      {/if}
 
       <!-- Profile Avatar Button -->
       <button
@@ -71,7 +78,17 @@
         title="Account & Settings"
       >
         <div class="avatar-circle">
-          <span class="material-symbols-outlined">person</span>
+          {#if user?.avatarUrl && !avatarFailed}
+            <img
+              src={user.avatarUrl}
+              alt={user?.name || 'User avatar'}
+              class="avatar-img"
+              referrerpolicy="no-referrer"
+              on:error={() => avatarFailed = true}
+            />
+          {:else}
+            <span class="material-symbols-outlined">person</span>
+          {/if}
         </div>
         <span class="profile-name">{user?.name || 'Guest'}</span>
       </button>
@@ -214,6 +231,14 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    overflow: hidden;
+  }
+
+  .avatar-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
   }
 
   .profile-name {

@@ -125,6 +125,36 @@ export async function getCurrentUser() {
 }
 
 /**
+ * Fetch the Google OAuth profile picture URL if signed in via Google,
+ * falling back to cached user prefs.
+ * @param {any} [user]
+ * @returns {Promise<string | null>}
+ */
+export async function getUserAvatarUrl(user) {
+  if (user?.prefs?.avatarUrl) {
+    return user.prefs.avatarUrl;
+  }
+  try {
+    const session = await account.getSession('current');
+    if (session?.provider === 'google' && session?.providerAccessToken) {
+      const res = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: `Bearer ${session.providerAccessToken}` }
+      });
+      if (res.ok) {
+        const info = await res.json();
+        if (info?.picture) {
+          account.updatePrefs({ ...(user?.prefs || {}), avatarUrl: info.picture }).catch(() => {});
+          return info.picture;
+        }
+      }
+    }
+  } catch {
+    // Ignore if session doesn't expose provider token
+  }
+  return null;
+}
+
+/**
  * Log out current Appwrite session
  */
 export async function logoutUser() {

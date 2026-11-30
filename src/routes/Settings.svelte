@@ -660,18 +660,6 @@
     </div>
   </Card>
 
-  <!-- Admin & AI Intelligence Console -->
-  <Card title="Admin & AI Control Center" icon="admin_panel_settings" padding="md">
-    <div class="admin-setting-body">
-      <p style="font-size: 0.88rem; color: var(--text-muted); margin: 0 0 14px 0;">
-        Access multi-model AI failover telemetry, inspect consumed token metrics, adjust daily query limits, and review cloud database diagnostics.
-      </p>
-      <Button variant="secondary" size="md" icon="shield_person" onclick={() => navigateTo('admin')}>
-        Open Admin Console
-      </Button>
-    </div>
-  </Card>
-
   <!-- Reset Actions -->
   <div class="reset-wrap">
     <Button variant="danger" size="md" fullWidth icon="delete" onclick={() => isResetModalOpen = true}>

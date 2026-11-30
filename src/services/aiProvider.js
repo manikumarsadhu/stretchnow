@@ -2,7 +2,7 @@
  * StretchNow Multi-Provider AI Failover System with Multi-Turn Context & Cancellation
  * 
  * Provider Priority Pool:
- * 1. Groq API (llama-3.3-70b-versatile - Ultra fast ~200ms)
+ * 1. Groq API (llama-3.1-8b-instant - Ultra fast ~200ms)
  * 2. OpenRouter API (openrouter/auto)
  * 3. Cohere AI API (command-r-08-2024)
  * 4. Gemini API Keys (gemini-1.5-flash v1beta generateContent)
@@ -32,7 +32,7 @@ const GEMINI_KEYS = [
 let activeGeminiIndex = 0;
 
 export const AI_PROVIDERS_METADATA = [
-  { id: 'Groq', name: 'Groq Cloud', model: 'llama-3.3-70b-versatile', speed: 'Ultra Fast (~200ms)', priority: 1, hasKey: !!GROQ_KEY },
+  { id: 'Groq', name: 'Groq Cloud', model: 'llama-3.1-8b-instant', speed: 'Ultra Fast (~200ms)', priority: 1, hasKey: !!GROQ_KEY },
   { id: 'OpenRouter', name: 'OpenRouter AI', model: 'openrouter/auto', speed: 'Fast (~600ms)', priority: 2, hasKey: !!OPENROUTER_KEY },
   { id: 'Cohere', name: 'Cohere AI', model: 'command-r-08-2024', speed: 'Moderate (~900ms)', priority: 3, hasKey: !!COHERE_KEY },
   { id: 'Gemini', name: 'Google Gemini', model: 'gemini-1.5-flash', speed: 'Fast (~700ms)', priority: 4, hasKey: GEMINI_KEYS.length > 0 },
@@ -157,7 +157,7 @@ async function callGroqAPI(messages, signal) {
       'Content-Type': 'application/json'
     },
     body: JSON.stringify({
-      model: 'llama-3.3-70b-versatile',
+      model: 'llama-3.1-8b-instant',
       messages,
       temperature: 0.7,
       max_tokens: MAX_OUTPUT_TOKENS
@@ -171,7 +171,7 @@ async function callGroqAPI(messages, signal) {
   return {
     content: data?.choices?.[0]?.message?.content,
     tokens: data?.usage?.total_tokens || null,
-    model: 'llama-3.3-70b-versatile'
+    model: 'llama-3.1-8b-instant'
   };
 }
 

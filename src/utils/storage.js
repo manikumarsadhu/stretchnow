@@ -1,7 +1,8 @@
 import { getLocalDateString, getYesterdayLocalDateString, getMondayFirstDayIndex, isSameCalendarWeek } from './date.js';
 import { LocalRepository } from '../storage/LocalRepository.js';
 
-const STORAGE_KEY = 'stretchnow_v1_data';
+const STORAGE_KEY_PREFIX = 'stretchnow_v1_data_';
+const getStorageKey = (userId) => (userId ? `${STORAGE_KEY_PREFIX}${userId}` : null);
 
 export const DEFAULT_STATE = {
   version: 2,
@@ -80,9 +81,10 @@ export const DEFAULT_STATE = {
   route: 'splash'
 };
 
-export function loadState() {
+export function loadState(userId = null) {
   try {
-    const parsed = LocalRepository.get(STORAGE_KEY);
+    const key = getStorageKey(userId);
+    const parsed = key ? LocalRepository.get(key) : null;
     if (!parsed) return { ...DEFAULT_STATE };
     
     // Check if day changed to reset daily counters
@@ -182,6 +184,8 @@ export function loadState() {
 
 export function saveState(state) {
   try {
+    const key = getStorageKey(state?.user?.appwriteId);
+    if (!key) return;
     const toSave = {
       version: state.version || 2,
       user: state.user,
@@ -190,17 +194,18 @@ export function saveState(state) {
       statistics: state.statistics,
       notifications: state.notifications || []
     };
-    LocalRepository.set(STORAGE_KEY, toSave);
+    LocalRepository.set(key, toSave);
   } catch (err) {
     console.error('Error saving StretchNow storage:', err);
   }
 }
 
-export function resetState() {
+export function resetState(userId = null) {
   try {
-    LocalRepository.remove(STORAGE_KEY);
+    const key = getStorageKey(userId);
+    if (key) LocalRepository.remove(key);
   } catch (err) {
     console.error('Error resetting StretchNow storage:', err);
   }
-  return { ...DEFAULT_STATE, route: 'onboarding' };
+  return { ...DEFAULT_STATE, route: userId ? 'onboarding' : 'login' };
 }

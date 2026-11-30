@@ -1,11 +1,14 @@
 let reminderIntervalId = null;
+let settingsProvider = null;
+
+export function registerSettingsProvider(fn) {
+  settingsProvider = typeof fn === 'function' ? fn : null;
+}
 
 function getAlertSettings() {
   try {
-    const raw = localStorage.getItem('stretchnow_v1_data');
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return parsed.settings || {};
+    if (settingsProvider) {
+      return settingsProvider() || {};
     }
   } catch (e) {
     console.error('Error reading settings for notification alert:', e);
@@ -360,8 +363,11 @@ export function scheduleStretchReminders(intervalMinutes = 45, onTrigger = null)
   
   const intervalMs = intervalMinutes * 60 * 1000;
   reminderIntervalId = setInterval(() => {
-    sendStretchNotification(); // Automatically uses rotated messages
-    if (onTrigger) onTrigger();
+    if (onTrigger) {
+      onTrigger();
+    } else {
+      sendStretchNotification();
+    }
   }, intervalMs);
 }
 

@@ -9,7 +9,6 @@
   import { STRETCHES } from '../utils/stretches.js';
   import StretchAnimation from '../components/StretchAnimation.svelte';
   import { playChime, playCelebrationSound } from '../utils/notifications.js';
-  import { playRelaxationSound, stopRelaxationSound } from '../utils/sounds.js';
 
   // Break routine: 3 guided poses × 40s = 120s total
   const breakRoutine = STRETCHES.slice(0, 3);
@@ -17,7 +16,6 @@
   let remainingSeconds  = 120;
   let isRunning   = false;
   let isCompleted = false;
-  let selectedSound = 'none';
 
   // Breath phase: 'inhale' | 'hold' | 'exhale'
   let breathPhase = 'inhale';
@@ -50,18 +48,9 @@
 
   $: currentPose = breakRoutine[currentStepIndex] || breakRoutine[0];
 
-  const SOUND_OPTIONS = [
-    { id: 'none',        label: 'Silent',      emoji: '🔇' },
-    { id: 'ocean',       label: 'Ocean',        emoji: '🌊' },
-    { id: 'rain',        label: 'Rain',         emoji: '🌧' },
-    { id: 'forest',      label: 'Wind',         emoji: '🍃' },
-    { id: 'white_noise', label: 'White Noise',  emoji: '💨' },
-  ];
-
   function handleStart() {
     isRunning = true;
     startBreathCycle();
-    if (selectedSound !== 'none') playRelaxationSound(selectedSound);
     startTimer(
       (updateFn) => {
         const next = updateFn(remainingSeconds);
@@ -74,7 +63,6 @@
         isRunning   = false;
         isCompleted = true;
         stopBreathCycle();
-        stopRelaxationSound();
         if ($appStore.settings?.soundEnabled) {
           playCelebrationSound($appStore.settings?.celebrationSound || 'victory');
         }
@@ -97,7 +85,6 @@
     isRunning = false;
     pauseTimer();
     stopBreathCycle();
-    stopRelaxationSound();
   }
 
   function handleReset() {
@@ -134,15 +121,6 @@
     navigateTo('home');
   }
 
-  function selectSound(id) {
-    selectedSound = id;
-    if (id === 'none') {
-      stopRelaxationSound();
-    } else {
-      playRelaxationSound(id);
-    }
-  }
-
   function handleKeydown(e) {
     if (isCompleted) return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
@@ -166,7 +144,6 @@
 
   onDestroy(() => {
     resetTimer();
-    stopRelaxationSound();
     stopBreathCycle();
   });
 </script>
@@ -221,86 +198,78 @@
     </div>
 
   {:else}
-    <!-- ── Active Timer ── -->
+    <!-- ── Compact No-Scroll Session Grid ── -->
+    <div class="session-grid">
+      <!-- Left: Timer, Controls & Audio -->
+      <div class="session-left">
+        <Card padding="md">
+          <div class="timer-panel">
+            <div class="breath-ring-wrapper {isRunning ? `breath-${breathPhase}` : ''}" aria-hidden="true">
+              <div class="breath-label-wrap">
+                {#if isRunning}
+                  <span class="breath-label">
+                    {#if breathPhase === 'inhale'}Breathe In
+                    {:else if breathPhase === 'hold'}Hold
+                    {:else}Breathe Out{/if}
+                  </span>
+                {/if}
+              </div>
+            </div>
 
-    <!-- Breath Ring Wrapper — breathing-synced pulse -->
-    <div class="breath-ring-wrapper {isRunning ? `breath-${breathPhase}` : ''}" aria-hidden="true">
-      <div class="breath-label-wrap">
-        {#if isRunning}
-          <span class="breath-label">
-            {#if breathPhase === 'inhale'}Breathe In
-            {:else if breathPhase === 'hold'}Hold
-            {:else}Breathe Out{/if}
-          </span>
-        {/if}
+            <Countdown seconds={remainingSeconds} totalSeconds={120} {isRunning} label="Step {currentStepIndex + 1}: {currentPose.title}" />
+
+            <div class="controls-bar">
+              <Button variant="outline" size="sm" icon="restart_alt" onclick={handleReset}>Reset</Button>
+
+              {#if isRunning}
+                <Button variant="primary" size="md" icon="pause" onclick={handlePause}>Pause</Button>
+              {:else}
+                <Button variant="primary" size="md" icon="play_arrow" onclick={handleStart}>Resume</Button>
+              {/if}
+
+              <Button variant="ghost" size="sm" icon="skip_next" onclick={handleSkipStep}>Skip</Button>
+            </div>
+          </div>
+        </Card>
       </div>
-    </div>
 
-    <Countdown seconds={remainingSeconds} totalSeconds={120} {isRunning} label="Step {currentStepIndex + 1}: {currentPose.title}" />
-
-    <!-- Current Pose Card -->
-    <Card padding="md">
-      <div class="pose-container">
-        <StretchAnimation id={currentPose.id} videoUrl={currentPose.videoUrl} />
-        <div class="pose-header">
-          <div class="pose-header-info">
+      <!-- Right: Video Player -->
+      <div class="session-right">
+        <Card padding="sm">
+          <div class="break-video-wrap">
+            <StretchAnimation id={currentPose.id} videoUrl={currentPose.videoUrl} />
+          </div>
+          <div class="video-meta-row">
             <h3 class="pose-title">{currentPose.title}</h3>
             <span class="pose-target">
               <span class="material-symbols-outlined target-bullet">adjust</span>
               Target: {currentPose.target}
             </span>
           </div>
-        </div>
-        <div class="instructions-wrap">
-          {#each currentPose.instructions as step, idx}
-            <div class="instruction-row">
-              <span class="step-num-badge">{idx + 1}</span>
-              <span class="instruction-text">{step}</span>
+        </Card>
+      </div>
+
+      <!-- Bottom Full-Width: Guide -->
+      <div class="session-guide">
+        <Card padding="md">
+          <div class="pose-container">
+            <div class="instructions-wrap">
+              {#each currentPose.instructions as step, idx}
+                <div class="instruction-row">
+                  <span class="step-num-badge">{idx + 1}</span>
+                  <span class="instruction-text">{step}</span>
+                </div>
+              {/each}
             </div>
-          {/each}
-        </div>
-        {#if currentPose.tips}
-          <div class="tip-box">
-            <span class="material-symbols-outlined tip-box-icon">info</span>
-            <span>{currentPose.tips}</span>
+            {#if currentPose.tips}
+              <div class="tip-box">
+                <span class="material-symbols-outlined tip-box-icon">info</span>
+                <span>{currentPose.tips}</span>
+              </div>
+            {/if}
           </div>
-        {/if}
+        </Card>
       </div>
-    </Card>
-
-    <!-- ── Visual Sound Selector ── -->
-    <div class="sounds-section">
-      <span class="sounds-heading">
-        <span class="material-symbols-outlined sounds-heading-icon">music_note</span>
-        Relaxation Audio
-      </span>
-      <div class="sound-cards">
-        {#each SOUND_OPTIONS as s}
-          <button
-            class="sound-card {selectedSound === s.id ? 'active' : ''}"
-            type="button"
-            on:click={() => selectSound(s.id)}
-            aria-pressed={selectedSound === s.id}
-            aria-label="{s.label} ambient sound"
-          >
-            <span class="sound-emoji">{s.emoji}</span>
-            <span class="sound-label">{s.label}</span>
-          </button>
-        {/each}
-      </div>
-    </div>
-
-    <!-- ── Controls ── -->
-    <div class="controls-bar">
-      <Button variant="outline" size="md" icon="restart_alt" onclick={handleReset}>Reset</Button>
-
-      {#if isRunning}
-        <Button variant="primary" size="lg" icon="pause" onclick={handlePause}>Pause</Button>
-      {:else}
-        <Button variant="primary" size="lg" icon="play_arrow" onclick={handleStart}>Resume</Button>
-      {/if}
-
-      <Button variant="ghost" size="md" icon="skip_next" onclick={handleSkipStep}>Skip</Button>
     </div>
 
     <!-- ── Keyboard Shortcuts (desktop only) ── -->
@@ -336,9 +305,55 @@
   /* Desktop & Tablet Session Layout */
   @media (min-width: 768px) {
     .break-screen {
-      max-width: 1200px;
-      padding: 28px 32px 100px;
+      max-width: 1240px;
+      padding: 16px 24px 20px;
+      min-height: auto;
     }
+  }
+
+  .session-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 14px;
+    width: 100%;
+  }
+
+  @media (min-width: 900px) {
+    .session-grid {
+      grid-template-columns: 0.95fr 1.25fr;
+      align-items: stretch;
+      gap: 16px;
+    }
+
+    .session-guide {
+      grid-column: 1 / -1;
+    }
+  }
+
+  .timer-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .break-video-wrap :global(.poster-container) {
+    height: 220px;
+  }
+
+  @media (min-width: 768px) {
+    .break-video-wrap :global(.poster-container) {
+      height: 265px;
+    }
+  }
+
+  .video-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 6px 2px;
   }
 
   /* ── Top Bar ── */
@@ -436,7 +451,18 @@
   .pose-title { margin: 0; font-size: 1.15rem; font-weight: 800; color: var(--text-heading); }
   .pose-target { font-size: 0.8rem; color: var(--emerald); font-weight: 600; display: flex; align-items: center; gap: 4px; }
   .target-bullet { font-size: 14px; }
-  .instructions-wrap { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+  .instructions-wrap {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px 18px;
+    margin-top: 2px;
+  }
+
+  @media (min-width: 768px) {
+    .instructions-wrap {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
   .instruction-row { display: flex; align-items: flex-start; gap: 10px; }
   .step-num-badge {
     width: 22px; height: 22px; border-radius: 50%;
