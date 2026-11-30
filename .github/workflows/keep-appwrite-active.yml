@@ -2,25 +2,30 @@ name: Keep Appwrite Project Active
 
 on:
   schedule:
-    # Runs every 3 days at 00:00 UTC to keep Appwrite Cloud active
-    - cron: '0 0 */3 * *'
+    # Runs daily at 00:00 UTC to keep Appwrite Cloud active
+    - cron: '0 0 * * *'
   workflow_dispatch: # Allows manual trigger from GitHub UI
 
 jobs:
   ping-appwrite:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Appwrite Project API
+      - name: Ping Appwrite Project & Database API
         run: |
-          RESPONSE=$(curl -s -w "\nHTTP_CODE:%{http_code}" \
+          PING_CODE=$(curl -s -o /tmp/ping.txt -w "%{http_code}" \
             -H "X-Appwrite-Project: 6a5e1ace0000d7425757" \
             https://fra.cloud.appwrite.io/v1/ping)
-          
-          echo "Appwrite Response:"
-          echo "$RESPONSE"
-          
-          if echo "$RESPONSE" | grep -q "HTTP_CODE:200"; then
-            echo "Successfully pinged Appwrite. Project is active!"
-          else
-            echo "Warning: Received non-200 status code from Appwrite."
+          echo "Ping HTTP $PING_CODE: $(cat /tmp/ping.txt)"
+
+          DB_CODE=$(curl -s -o /tmp/db.txt -w "%{http_code}" \
+            -H "X-Appwrite-Project: 6a5e1ace0000d7425757" \
+            "https://fra.cloud.appwrite.io/v1/databases/6a5e1dd9003a5437c98e/collections/profiles/documents")
+          echo "Database HTTP $DB_CODE"
+
+          if [ "$PING_CODE" != "200" ] || [ "$DB_CODE" != "200" ]; then
+            echo "Error: Appwrite check failed (ping=$PING_CODE, db=$DB_CODE)."
+            cat /tmp/db.txt
+            exit 1
           fi
+
+          echo "Successfully pinged Appwrite project and database. Project is active!"
